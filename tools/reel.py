@@ -141,8 +141,10 @@ def main(src, out, secs=8.0, sound="news"):
         frame[y0:y0 + ch] = cv2.blendLinear(zc, bg[y0:y0 + ch], wa, wb)
         # progress bar under the card
         cv2.rectangle(frame, (70, y0 + ch + 60), (70 + int((W - 140) * k), y0 + ch + 68), ACCENT, -1)
-        # fade in / out
-        a = min(1.0, i / (0.4 * FPS), (n - 1 - i) / (0.3 * FPS))
+        # fade out only: the FIRST frame must be the full card, because
+        # Instagram uses it as the grid/cover thumbnail (a fade-in from black
+        # made the reels show up as black squares on the profile grid)
+        a = min(1.0, (n - 1 - i) / (0.3 * FPS))
         if a < 1:
             frame = cv2.convertScaleAbs(frame, alpha=max(a, 0))
         p.stdin.write(frame.tobytes())
