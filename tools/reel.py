@@ -2,7 +2,16 @@
 """Turn a WORLDORA card (1080x1350 JPG from card.py) into an 8-second
 Instagram Reel (1080x1920 MP4, H.264 + soft generated music).
 
-Usage: python3 tools/reel.py card.jpg out.mp4 [seconds]
+Usage: python3 tools/reel.py card.jpg out.mp4 [seconds] [sound]
+
+sound: news (default, soft ambient pad) or a weather condition from card.py:
+  rain   - rainfall + slow, calm minor piano-like notes
+  storm  - heavier rain + distant thunder rumble + low notes
+  cloud  - soft wind + warm gentle notes
+  partly - light breeze + bright gentle notes
+  sun    - bright, cheerful music-box style melody
+  snow   - soft wind + high bell-like chimes
+All audio is generated here (no copyrighted music).
 """
 import subprocess, sys
 import cv2
@@ -12,7 +21,62 @@ W, H, FPS = 1080, 1920, 30
 ACCENT = (255, 196, 64)  # BGR of the site accent blue
 
 
-def main(src, out, secs=8.0):
+def _pluck(notes, step, start=0.3, decay=2.2, amp=0.09, secs=8.0):
+    """aevalsrc expression for decaying piano/marimba-like notes."""
+    terms, t0, i = [], start, 0
+    while t0 < secs - 0.8:
+        f = notes[i % len(notes)]
+        d = f"(t-{t0:.2f})"
+        terms.append(f"if(gte(t,{t0:.2f}),{amp}*(sin(2*PI*{f}*{d})+0.35*sin(4*PI*{f}*{d})"
+                     f"+0.12*sin(6*PI*{f}*{d}))*exp(-{decay}*{d}),0)")
+        t0 += step
+        i += 1
+    return "+".join(terms)
+
+
+# A minor / C major pentatonic note sets (Hz)
+_MINOR_LOW = [220.0, 261.63, 329.63, 293.66, 261.63, 196.0, 220.0, 164.81]
+_WARM = [261.63, 329.63, 392.0, 329.63, 293.66, 392.0, 440.0, 392.0]
+_BRIGHT = [523.25, 659.25, 783.99, 659.25, 587.33, 783.99, 880.0, 783.99, 659.25, 523.25]
+_BELLS = [1046.5, 1318.5, 1567.98, 1318.5, 1174.66, 1567.98]
+
+
+def _audio(sound, secs):
+    """Return an ffmpeg filter_complex that produces the soundtrack as [a]."""
+    fade = f"afade=t=in:d=1,afade=t=out:st={secs-1.2}:d=1.2"
+    def noise(color, amp, hp, lp, trem=None):
+        f = f"anoisesrc=c={color}:a={amp}:d={secs}:r=44100,highpass=f={hp},lowpass=f={lp}"
+        if trem:
+            f += f",tremolo=f={trem}:d=0.5"
+        return f
+    def music(expr):
+        return f"aevalsrc='{expr}':s=44100:d={secs},aecho=0.8:0.6:180:0.25"
+    if sound == "rain":
+        parts = [noise("pink", 0.22, 500, 7000), music(_pluck(_MINOR_LOW, 1.0, decay=1.6, amp=0.11, secs=secs))]
+    elif sound == "storm":
+        thunder = (f"anoisesrc=c=brown:a=0.9:d={secs}:r=44100,lowpass=f=180,"
+                   f"volume='if(between(t,2.5,6),exp(-1.3*(t-2.5))*1.0,0.08)':eval=frame")
+        parts = [noise("pink", 0.3, 400, 6000), thunder,
+                 music(_pluck(_MINOR_LOW[::2], 1.6, decay=1.2, amp=0.10, secs=secs))]
+    elif sound == "cloud":
+        parts = [noise("brown", 0.35, 120, 900, trem=0.15), music(_pluck(_WARM, 0.9, amp=0.09, secs=secs))]
+    elif sound == "partly":
+        parts = [noise("brown", 0.18, 150, 800, trem=0.2), music(_pluck(_BRIGHT, 0.6, decay=2.6, amp=0.07, secs=secs))]
+    elif sound == "sun":
+        parts = [music(_pluck(_BRIGHT, 0.45, decay=3.0, amp=0.08, secs=secs))]
+    elif sound == "snow":
+        parts = [noise("brown", 0.3, 120, 700, trem=0.12), music(_pluck(_BELLS, 0.8, decay=1.8, amp=0.05, secs=secs))]
+    else:  # news: original soft ambient pad
+        parts = ["aevalsrc='0.10*sin(2*PI*220*t)+0.07*sin(2*PI*261.63*t)+0.06*sin(2*PI*329.63*t)"
+                 f"+0.04*sin(2*PI*110*t)':s=44100:d={secs},tremolo=f=0.5:d=0.4,lowpass=f=1200"]
+    gain = {"rain": 6, "storm": 3, "cloud": 5, "partly": 9, "sun": 11, "snow": 7}.get(sound, 0)
+    labels = "".join(f"[s{i}]" for i in range(len(parts)))
+    fc = ";".join(f"{p}[s{i}]" for i, p in enumerate(parts))
+    fc += f";{labels}amix=inputs={len(parts)}:normalize=0,volume={gain}dB,alimiter=limit=0.8,{fade}[a]"
+    return fc
+
+
+def main(src, out, secs=8.0, sound="news"):
     card = cv2.imread(src)
     ch, cw = card.shape[:2]
     n = int(secs * FPS)
@@ -35,11 +99,7 @@ def main(src, out, secs=8.0):
 
     cmd = ["ffmpeg", "-y", "-loglevel", "error",
            "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-           # soft ambient pad: A minor-ish chord, slow tremolo, low-passed
-           "-f", "lavfi", "-t", str(secs), "-i",
-           "aevalsrc='0.10*sin(2*PI*220*t)+0.07*sin(2*PI*261.63*t)+0.06*sin(2*PI*329.63*t)"
-           "+0.04*sin(2*PI*110*t)':s=44100,tremolo=f=0.5:d=0.4,lowpass=f=1200,"
-           f"afade=t=in:d=1,afade=t=out:st={secs-1.2}:d=1.2",
+           "-filter_complex", _audio(sound, secs), "-map", "0:v", "-map", "[a]",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
            "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", out]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
@@ -65,4 +125,10 @@ def main(src, out, secs=8.0):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 8.0)
+    secs, sound = 8.0, "news"
+    for a in sys.argv[3:]:
+        try:
+            secs = float(a)
+        except ValueError:
+            sound = a
+    main(sys.argv[1], sys.argv[2], secs, sound)
