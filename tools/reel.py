@@ -11,9 +11,10 @@ sound: news (default, soft ambient pad) or a weather condition from card.py:
   partly - light breeze + bright gentle notes
   sun    - bright, cheerful music-box style melody
   snow   - soft wind + high bell-like chimes
-All audio is generated here (no copyrighted music).
+Real music tracks in tools/music/ are used when one is mapped to the sound
+(see MUSIC below); otherwise a generated soundscape is used as a fallback.
 """
-import subprocess, sys
+import os, subprocess, sys
 import cv2
 import numpy as np
 
@@ -76,6 +77,31 @@ def _audio(sound, secs):
     return fc
 
 
+MUSIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "music")
+# sound -> (file in tools/music, start offset in seconds)
+MUSIC = {
+    "rain":   ("rain-and-thunder.mp3", 8.0),
+    "storm":  ("rain-and-thunder.mp3", 8.0),
+    "snow":   ("snowfall.mp3", 36.0),
+    "cloud":  ("snowfall.mp3", 3.0),
+    "partly": ("snowfall.mp3", 3.0),
+    "sun":    ("snowfall.mp3", 3.0),
+    "news":   ("breaking-news.mp3", 0.5),
+}
+
+
+def _music_args(sound, secs):
+    """ffmpeg input args + filter for a real track, or None if not available."""
+    name, start = MUSIC.get(sound, (None, 0))
+    path = os.path.join(MUSIC_DIR, name) if name else None
+    if not path or not os.path.exists(path):
+        return None
+    inp = ["-ss", str(start), "-t", str(secs), "-i", path]
+    fc = (f"[1:a]aresample=44100,loudnorm=I=-16:TP=-1.5:LRA=11,"
+          f"afade=t=in:d=0.6,afade=t=out:st={secs-1.2}:d=1.2[a]")
+    return inp, fc
+
+
 def main(src, out, secs=8.0, sound="news"):
     card = cv2.imread(src)
     ch, cw = card.shape[:2]
@@ -97,9 +123,11 @@ def main(src, out, secs=8.0, sound="news"):
     wa = np.repeat(ramp[:, None], cw, axis=1)
     wb = 1.0 - wa
 
+    m = _music_args(sound, secs)
+    audio_in, audio_fc = m if m else ([], _audio(sound, secs))
     cmd = ["ffmpeg", "-y", "-loglevel", "error",
            "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-           "-filter_complex", _audio(sound, secs), "-map", "0:v", "-map", "[a]",
+           *audio_in, "-filter_complex", audio_fc, "-map", "0:v", "-map", "[a]",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
            "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", out]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
