@@ -4,6 +4,7 @@
 Usage:
   python3 tools/card.py weather input.json out.jpg
   python3 tools/card.py news    input.json out.jpg
+  python3 tools/card.py horoscope input.json out.jpg
 
 weather JSON:
   {"city": "بيروت", "date_label": "الخميس 17 كانون الأول",
@@ -12,6 +13,10 @@ weather JSON:
    "headline": "رذاذ خفيف اليوم...", "subline": "ثم دفء تدريجي حتى 20° الأربعاء",
    "days": [{"name": "الجمعة", "max": 15}, ...]   # up to 6, nearest day first
   }
+
+horoscope JSON:
+  {"date_label": "الخميس 17 كانون الأول"}   # optional "title" (default "أبراج اليوم")
+  Draws the 12 signs (glyph + name) in a grid; the texts go in the caption.
 
 news JSON:
   {"headline": "...", "label": "لبنان" , "date_label": "الخميس 17 كانون الأول",
@@ -211,9 +216,41 @@ def render_news(data, out):
     img.save(out, "JPEG", quality=92)
 
 
+SIGNS = [("الحمل", "\u2648"), ("الثور", "\u2649"), ("الجوزاء", "\u264A"),
+         ("السرطان", "\u264B"), ("الأسد", "\u264C"), ("العذراء", "\u264D"),
+         ("الميزان", "\u264E"), ("العقرب", "\u264F"), ("القوس", "\u2650"),
+         ("الجدي", "\u2651"), ("الدلو", "\u2652"), ("الحوت", "\u2653")]
+GLYPH_FONT = os.path.join(HERE, "fonts", "DejaVuSans.ttf")
+
+
+def render_horoscope(data, out):
+    img = background()
+    d = ImageDraw.Draw(img)
+    header(d, "أبراج", data.get("date_label", ""))
+    ar(d, (W - M, 275), data.get("title", "أبراج اليوم"), font(84, "Black"), WHITE, "rm")
+    cols, rows, gap = 3, 4, 18
+    top, bottom = 360, 1125
+    tw = (W - 2 * M - gap * (cols - 1)) / cols
+    th = (bottom - top - gap * (rows - 1)) / rows
+    gf = ImageFont.truetype(GLYPH_FONT, 78)
+    nf = font(38, "Bold")
+    for i, (name, glyph) in enumerate(SIGNS):
+        r, c = divmod(i, cols)
+        x1 = W - M - c * (tw + gap)
+        x0 = x1 - tw
+        y0 = top + r * (th + gap)
+        d.rounded_rectangle([x0, y0, x1, y0 + th], radius=24, fill=TILE)
+        cx = (x0 + x1) / 2
+        d.text((cx, y0 + th * 0.40), glyph, font=gf, fill=ACCENT, anchor="mm")
+        ar(d, (cx, y0 + th * 0.78), name, nf, WHITE, "mm")
+    ar(d, (W - M, 1165), "برجك كامل بالكابشن وعلى الرابط بالبايو", font(32, "Bold"), ACCENT, "rm")
+    footer(d)
+    img.save(out, "JPEG", quality=92)
+
+
 if __name__ == "__main__":
     kind, src, out = sys.argv[1:4]
     with open(src, encoding="utf-8") as fh:
         data = json.load(fh)
-    {"weather": render_weather, "news": render_news}[kind](data, out)
+    {"weather": render_weather, "news": render_news, "horoscope": render_horoscope}[kind](data, out)
     print(out)
