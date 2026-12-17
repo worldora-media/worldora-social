@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
-"""Turn a WORLDORA card (1080x1350 JPG from card.py) into an 8-second
+"""Turn a WORLDORA card (1080x1350 JPG from card.py) into a short (default 7 s)
 Instagram Reel (1080x1920 MP4, H.264 + soft generated music).
+
+Optional hook (strongly recommended, it is what stops the scroll and it becomes
+the cover/grid thumbnail): --hook="هزة قبالة صيدا"  [--tag="لبنان" | --tag="عاجل"]
+The hook is shown big for the first ~1.3 s, then the card takes over.
+Example: python3 tools/reel.py card.jpg out.mp4 7 news --hook="..." --tag="لبنان"
 
 Usage: python3 tools/reel.py card.jpg out.mp4 [seconds] [sound]
 
@@ -102,7 +107,36 @@ def _music_args(sound, secs):
     return inp, fc
 
 
-def main(src, out, secs=8.0, sound="news"):
+def _hook_frame(bg, hook, tag):
+    """Full-screen 1080x1920 BGR frame with the big hook text."""
+    from PIL import Image, ImageDraw
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import card as C
+    img = Image.fromarray(cv2.cvtColor(bg, cv2.COLOR_BGR2RGB))
+    d = ImageDraw.Draw(img)
+    d.text((W / 2, 300), "WORLDORA", font=C.font(60, "Black"), fill=C.WHITE, anchor="mm")
+    d.rectangle([W / 2 - 60, 345, W / 2 + 60, 352], fill=C.ACCENT)
+    for size in (150, 135, 120, 105, 92, 80):
+        hf = C.font(size, "Black")
+        lines = C.wrap(d, hook, hf, W - 140)
+        if len(lines) <= 3:
+            break
+    lh = int(size * 1.35)
+    y = H / 2 - (len(lines) - 1) * lh / 2 + 40
+    if tag:
+        tf = C.font(54, "Black")
+        tw = C.ar_len(d, tag, tf) + 70
+        ty = y - lh / 2 - 110
+        fill = C.RED if tag == "عاجل" else C.ACCENT
+        d.rounded_rectangle([W / 2 - tw / 2, ty - 45, W / 2 + tw / 2, ty + 45], radius=16, fill=fill)
+        C.ar(d, (W / 2, ty), tag, tf, C.WHITE if tag == "عاجل" else (6, 10, 22), "mm")
+    for line in lines[:4]:
+        C.ar(d, (W / 2, y), line, hf, C.WHITE, "mm")
+        y += lh
+    return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
+
+
+def main(src, out, secs=7.0, sound="news", hook=None, tag=None):
     card = cv2.imread(src)
     ch, cw = card.shape[:2]
     n = int(secs * FPS)
@@ -132,14 +166,26 @@ def main(src, out, secs=8.0, sound="news"):
            "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", out]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
 
+    hook_img = _hook_frame(bg, hook, tag) if hook else None
+    h_end, x_end = (1.3, 1.6) if hook else (0, 0)
+
     for i in range(n):
         k = i / (n - 1)
+        ts = i / FPS
         z = 1.0 + 0.06 * (k * k * (3 - 2 * k))  # smooth slow zoom
         M = cv2.getRotationMatrix2D((cw / 2, ch / 2), 0, z)
         zc = cv2.warpAffine(card, M, (cw, ch), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         frame = bg.copy()
         frame[y0:y0 + ch] = cv2.blendLinear(zc, bg[y0:y0 + ch], wa, wb)
         # progress bar under the card
+        if hook_img is not None and ts < x_end:
+            if ts < h_end:
+                hz = 1.0 + 0.03 * ts / h_end
+                Mh = cv2.getRotationMatrix2D((W / 2, H / 2), 0, hz)
+                frame = cv2.warpAffine(hook_img, Mh, (W, H), borderMode=cv2.BORDER_REPLICATE)
+            else:
+                b = (ts - h_end) / (x_end - h_end)
+                frame = cv2.addWeighted(hook_img, 1 - b, frame, b, 0)
         cv2.rectangle(frame, (70, y0 + ch + 60), (70 + int((W - 140) * k), y0 + ch + 68), ACCENT, -1)
         # fade out only: the FIRST frame must be the full card, because
         # Instagram uses it as the grid/cover thumbnail (a fade-in from black
@@ -155,10 +201,16 @@ def main(src, out, secs=8.0, sound="news"):
 
 
 if __name__ == "__main__":
-    secs, sound = 8.0, "news"
+    secs, sound, hook, tag = 7.0, "news", None, None
     for a in sys.argv[3:]:
+        if a.startswith("--hook="):
+            hook = a[7:].strip() or None
+            continue
+        if a.startswith("--tag="):
+            tag = a[6:].strip() or None
+            continue
         try:
             secs = float(a)
         except ValueError:
             sound = a
-    main(sys.argv[1], sys.argv[2], secs, sound)
+    main(sys.argv[1], sys.argv[2], secs, sound, hook, tag)
