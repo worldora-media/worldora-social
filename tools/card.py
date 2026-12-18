@@ -211,7 +211,7 @@ def render_news(data, out):
                 break
             ar(d, (W - M, y), line, sf, (200, 212, 232), "ra")
             y += 58
-    ar(d, (W - M, 1165), "التفاصيل كاملة: الرابط بالبايو", font(32, "Bold"), ACCENT, "rm")
+    ar(d, (W - M, 1165), "التفاصيل كاملة: الرابط بالكابشن", font(32, "Bold"), ACCENT, "rm")
     footer(d)
     img.save(out, "JPEG", quality=92)
 
@@ -243,7 +243,7 @@ def render_horoscope(data, out):
         cx = (x0 + x1) / 2
         d.text((cx, y0 + th * 0.40), glyph, font=gf, fill=ACCENT, anchor="mm")
         ar(d, (cx, y0 + th * 0.78), name, nf, WHITE, "mm")
-    ar(d, (W - M, 1165), "برجك كامل بالكابشن وعلى الرابط بالبايو", font(32, "Bold"), ACCENT, "rm")
+    ar(d, (W - M, 1165), "برجك كامل بالكابشن وعلى worldoraco.com", font(32, "Bold"), ACCENT, "rm")
     footer(d)
     img.save(out, "JPEG", quality=92)
 
